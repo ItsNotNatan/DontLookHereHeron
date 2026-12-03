@@ -184,6 +184,37 @@ const importarRegistrosLocais = async (req, res) => {
   return res.json({ importados, duplicados, total: lista.length });
 };
 
+const atualizarRegistro = async (req, res) => {
+  try {
+    const existente = await withAuth(() =>
+      pb.collection(COLECAO_REGISTROS).getOne(req.params.id)
+    );
+
+    // Mescla os campos enviados com o registro atual. Assim, a edição de uma
+    // única célula não apaga os demais dados da ocorrência.
+    const dadosAtualizados = {
+      ...paraCliente(existente),
+      ...req.body,
+      client_id: existente.client_id || '',
+      criadoEm: existente.criado_em || existente.created || '',
+    };
+
+    // Reaplica as regras do módulo e recalcula pontuação, desconto e frete líquido.
+    const preparado = prepararRegistro(dadosAtualizados);
+    const atualizado = await withAuth(() =>
+      pb.collection(COLECAO_REGISTROS).update(req.params.id, preparado)
+    );
+
+    return res.json(paraCliente(atualizado));
+  } catch (erro) {
+    console.error('[Controle SLA] Erro ao atualizar registro:', erro);
+    const status = erro?.statusCode || erro?.status || 400;
+    return res.status(status).json({
+      erro: erro.message || 'Não foi possível atualizar o registro do SLA.',
+    });
+  }
+};
+
 const excluirRegistro = async (req, res) => {
   try {
     await withAuth(() => pb.collection(COLECAO_REGISTROS).delete(req.params.id));
@@ -250,6 +281,7 @@ const excluirTransportadora = async (req, res) => {
 module.exports = {
   listarRegistros,
   criarRegistro,
+  atualizarRegistro,
   importarRegistrosLocais,
   excluirRegistro,
   listarTransportadoras,
