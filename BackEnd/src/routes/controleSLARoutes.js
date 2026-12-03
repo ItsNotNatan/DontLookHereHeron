@@ -8,6 +8,7 @@ router.use(verificarToken, permitirPerfis(['Admin', 'Operador']));
 
 router.get('/registros', controller.listarRegistros);
 router.post('/registros', controller.criarRegistro);
+router.put('/registros/:id', controller.atualizarRegistro);
 router.post('/registros/importacao-local', controller.importarRegistrosLocais);
 router.delete('/registros/:id', permitirPerfis(['Admin']), controller.excluirRegistro);
 
