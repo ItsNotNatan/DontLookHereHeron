@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import api from '../../services/api';
 import './ControleSLA.css';
@@ -161,6 +161,19 @@ function indicadoresDoRegistro(registro) {
   if (registro.frota && registro.frota !== 'OK') indicadores.push('Frota');
   if (registro.ocorrencia === 'Sim') indicadores.push('Ocorrência');
   return [...new Set(indicadores)];
+}
+
+function interpretarIndicadoresDigitados(valor) {
+  const normalizar = (texto) => String(texto || '')
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase('pt-BR');
+  const mapa = new Map(NOMES_INDICADORES.map((nome) => [normalizar(nome), nome]));
+  const digitados = String(valor || '').split(',').map((item) => item.trim()).filter(Boolean);
+  const invalidos = digitados.filter((item) => !mapa.has(normalizar(item)));
+  const indicadores = [...new Set(digitados.map((item) => mapa.get(normalizar(item))).filter(Boolean))];
+  return { indicadores, invalidos };
 }
 
 function registroEhOcorrencia(registro) {
@@ -344,6 +357,12 @@ export default function ControleSLA() {
   const [mensagemRegistro, setMensagemRegistro] = useState({ texto: '', tipo: '' });
   const [mensagemTransportadora, setMensagemTransportadora] = useState({ texto: '', tipo: '' });
   const [paginaDetalhamento, setPaginaDetalhamento] = useState(1);
+  const [celulaEditando, setCelulaEditando] = useState(null);
+  const [valorCelulaEditando, setValorCelulaEditando] = useState('');
+  const [salvandoEdicaoId, setSalvandoEdicaoId] = useState(null);
+  const [mensagemEdicao, setMensagemEdicao] = useState({ texto: '', tipo: '' });
+  const edicoesEmAndamento = useRef(new Set());
+  const cancelamentoBlur = useRef(null);
   const [filtros, setFiltros] = useState({
     periodo: 'todos',
     dataReferencia: dataHojeLocal(),
@@ -535,6 +554,220 @@ export default function ControleSLA() {
     } finally {
       setSalvando(false);
     }
+  };
+
+  const obterValorEditavel = (registro, campo) => {
+    if (campo === 'processo') return registro.processo || registro.viagem || '';
+    if (campo === 'indicadores') return indicadoresDoRegistro(registro).join(', ');
+    if (campo === 'data') return String(registro.data || registro.dataRegistro || '').slice(0, 10);
+    if (campo === 'frete') return String(registro.frete ?? 0);
+    return String(registro[campo] ?? '');
+  };
+
+  const abrirEdicaoCelula = (registro, campo) => {
+    if (!apiDisponivel || !registro.id || salvandoEdicaoId || edicoesEmAndamento.current.size > 0) return;
+    cancelamentoBlur.current = null;
+    setMensagemEdicao({ texto: '', tipo: '' });
+    setCelulaEditando({ id: registro.id, campo });
+    setValorCelulaEditando(obterValorEditavel(registro, campo));
+  };
+
+  const cancelarEdicaoCelula = (registro, campo) => {
+    cancelamentoBlur.current = `${registro.id}:${campo}`;
+    setCelulaEditando((atual) => (
+      atual?.id === registro.id && atual?.campo === campo ? null : atual
+    ));
+    setMensagemEdicao({ texto: '', tipo: '' });
+  };
+
+  const salvarEdicaoCelula = async (registro, campo, valorRecebido) => {
+    const chaveEdicao = `${registro.id}:${campo}`;
+    if (!registro.id || !apiDisponivel || edicoesEmAndamento.current.has(chaveEdicao)) return;
+    if (edicoesEmAndamento.current.size > 0 || salvandoEdicaoId) return;
+
+    let alteracao = {};
+    const valor = String(valorRecebido ?? '');
+
+    switch (campo) {
+      case 'data':
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(valor) || !dataLocal(valor)) {
+          setMensagemEdicao({ texto: 'Informe uma data válida.', tipo: 'error' });
+          return;
+        }
+        alteracao = { data: valor };
+        break;
+      case 'modalidade':
+        if (!['Dedicado', 'Fracionado'].includes(valor)) {
+          setMensagemEdicao({ texto: 'Modalidade inválida.', tipo: 'error' });
+          return;
+        }
+        alteracao = { modalidade: valor };
+        break;
+      case 'transportadora':
+        if (!valor.trim()) {
+          setMensagemEdicao({ texto: 'Selecione uma transportadora.', tipo: 'error' });
+          return;
+        }
+        alteracao = { transportadora: valor.trim() };
+        break;
+      case 'processo':
+        if (!valor.trim()) {
+          setMensagemEdicao({ texto: 'O processo / NF não pode ficar vazio.', tipo: 'error' });
+          return;
+        }
+        alteracao = { processo: valor.trim(), viagem: valor.trim() };
+        break;
+      case 'indicadores': {
+        const { indicadores, invalidos } = interpretarIndicadoresDigitados(valor);
+        if (invalidos.length) {
+          setMensagemEdicao({
+            texto: `Indicador(es) não reconhecido(s): ${invalidos.join(', ')}. Use: ${NOMES_INDICADORES.join(', ')}.`,
+            tipo: 'error',
+          });
+          return;
+        }
+        if (!indicadores.length) {
+          setMensagemEdicao({ texto: 'Informe ao menos um indicador afetado.', tipo: 'error' });
+          return;
+        }
+        alteracao = { indicadoresOcorrencia: indicadores, indicadoresNaoConformes: indicadores };
+        break;
+      }
+      case 'evento':
+        alteracao = { evento: valor.trim() };
+        break;
+      case 'penalidade':
+        if (!['Não', 'No Show', 'Atraso injustificado'].includes(valor)) {
+          setMensagemEdicao({ texto: 'Penalidade inválida.', tipo: 'error' });
+          return;
+        }
+        alteracao = { penalidade: valor };
+        break;
+      case 'frete': {
+        const frete = Number(valor.replace(',', '.'));
+        if (!Number.isFinite(frete) || frete < 0) {
+          setMensagemEdicao({ texto: 'Informe um valor de frete válido (zero ou maior).', tipo: 'error' });
+          return;
+        }
+        alteracao = { frete };
+        break;
+      }
+      case 'observacao':
+        if (!valor.trim()) {
+          setMensagemEdicao({ texto: 'A observação não pode ficar vazia.', tipo: 'error' });
+          return;
+        }
+        alteracao = { observacao: valor.trim() };
+        break;
+      default:
+        return;
+    }
+
+    edicoesEmAndamento.current.add(chaveEdicao);
+    setSalvandoEdicaoId(registro.id);
+    setMensagemEdicao({ texto: 'Salvando alteração no banco de dados...', tipo: 'success' });
+
+    try {
+      const resposta = await api.put(`/admin/controle-sla/registros/${registro.id}`, alteracao);
+      const registroAtualizado = normalizarRegistroDaApi(resposta.data);
+      setRegistros((anteriores) => anteriores.map((item) => (
+        item.id === registro.id ? registroAtualizado : item
+      )));
+      setCelulaEditando((atual) => (
+        atual?.id === registro.id && atual?.campo === campo ? null : atual
+      ));
+      setMensagemEdicao({ texto: 'Alteração salva no banco de dados.', tipo: 'success' });
+    } catch (erro) {
+      console.error('Erro ao editar célula do Controle SLA:', erro);
+      setMensagemEdicao({
+        texto: `Não foi possível salvar a alteração: ${mensagemErroApi(erro, 'erro desconhecido')}`,
+        tipo: 'error',
+      });
+    } finally {
+      edicoesEmAndamento.current.delete(chaveEdicao);
+      setSalvandoEdicaoId(null);
+    }
+  };
+
+  const renderCelulaEditavel = (registro, campo, valorExibido, configuracao = {}) => {
+    const estaEditando = celulaEditando?.id === registro.id && celulaEditando?.campo === campo;
+    const tipo = configuracao.tipo || 'text';
+    const opcoes = configuracao.opcoes || [];
+    const desabilitada = !apiDisponivel || !registro.id || Boolean(salvandoEdicaoId);
+
+    if (estaEditando) {
+      const propriedadesComuns = {
+        autoFocus: true,
+        className: 'sla-inline-editor',
+        value: valorCelulaEditando,
+        disabled: salvandoEdicaoId === registro.id,
+        onChange: (evento) => setValorCelulaEditando(evento.target.value),
+        onBlur: () => {
+          const chave = `${registro.id}:${campo}`;
+          if (cancelamentoBlur.current === chave) {
+            cancelamentoBlur.current = null;
+            return;
+          }
+          salvarEdicaoCelula(registro, campo, valorCelulaEditando);
+        },
+        onKeyDown: (evento) => {
+          if (evento.key === 'Enter' && tipo !== 'select') {
+            evento.preventDefault();
+            evento.currentTarget.blur();
+          }
+          if (evento.key === 'Escape') {
+            evento.preventDefault();
+            cancelarEdicaoCelula(registro, campo);
+          }
+        },
+        'aria-label': `Editar ${configuracao.rotulo || campo}`,
+      };
+
+      if (tipo === 'select') {
+        return (
+          <td className="sla-editable-cell is-editing">
+            <select
+              {...propriedadesComuns}
+              onChange={(evento) => {
+                const novoValor = evento.target.value;
+                setValorCelulaEditando(novoValor);
+                salvarEdicaoCelula(registro, campo, novoValor);
+              }}
+            >
+              {opcoes.map((opcao) => <option key={opcao.value} value={opcao.value}>{opcao.label}</option>)}
+            </select>
+          </td>
+        );
+      }
+
+      return (
+        <td className="sla-editable-cell is-editing">
+          <input
+            {...propriedadesComuns}
+            type={tipo}
+            min={tipo === 'number' ? '0' : undefined}
+            step={tipo === 'number' ? '0.01' : undefined}
+            placeholder={configuracao.placeholder || ''}
+            title={configuracao.title || ''}
+          />
+        </td>
+      );
+    }
+
+    return (
+      <td className={`sla-editable-cell ${desabilitada ? 'is-disabled' : ''}`}>
+        <button
+          type="button"
+          className="sla-cell-edit-trigger"
+          onClick={() => abrirEdicaoCelula(registro, campo)}
+          disabled={desabilitada}
+          title={apiDisponivel ? 'Clique para editar esta célula' : 'Banco de dados indisponível'}
+        >
+          <span>{valorExibido || '-'}</span>
+          {apiDisponivel && <span className="sla-cell-edit-icon" aria-hidden="true">✎</span>}
+        </button>
+      </td>
+    );
   };
 
   const handleAdicionarTransportadora = async () => {
@@ -1008,6 +1241,14 @@ export default function ControleSLA() {
                 <div><h3>Detalhamento dos processos não conformes</h3></div>
                 <button type="button" className="sla-btn sla-btn-primary" onClick={handleExportarDetalhamento}>Exportar detalhamento para Excel</button>
               </div>
+              <div className="sla-inline-edit-help">
+                <span><strong> edição rápida:</strong> clique em qualquer célula com lápis para editar. Pressione Enter ou clique fora para salvar; Esc cancela.</span>
+                <span>Percentual, desconto e líquido são calculados automaticamente.</span>
+              </div>
+              {salvandoEdicaoId && <div className="sla-inline-save-status" role="status">Salvando alteração no banco de dados...</div>}
+              {mensagemEdicao.texto && (
+                <div className={`sla-message ${mensagemEdicao.tipo}`} role="status" aria-live="polite">{mensagemEdicao.texto}</div>
+              )}
               <div className="sla-table-wrap">
                 <table className="sla-table sla-detail-table">
                   <thead>
@@ -1019,19 +1260,37 @@ export default function ControleSLA() {
                   </thead>
                   <tbody>
                     {registrosDaPagina.length ? registrosDaPagina.map((registro, index) => (
-                      <tr key={`${idDoProcesso(registro)}-${registro.criadoEm || registro.dataRegistro || index}-${index}`}>
-                        <td>{dataBR(registro.data || registro.dataRegistro)}</td>
-                        <td>{registro.modalidade || 'Dedicado'}</td>
-                        <td>{registro.transportadora || '-'}</td>
-                        <td>{registro.processo || registro.viagem || '-'}</td>
-                        <td>{registro.tipoOcorrencia || indicadoresDoRegistro(registro).join(', ') || '-'}</td>
-                        <td>{percentualTotalOcorrencia(registro)}</td>
-                        <td>{registro.evento || '-'}</td>
-                        <td>{registro.penalidade || 'Não'}</td>
-                        <td>{moeda(registro.frete)}</td>
-                        <td>{moeda(descontoDoRegistro(registro))}</td>
-                        <td>{moeda(registro.freteLiquido ?? (Number(registro.frete || 0) - descontoDoRegistro(registro)))}</td>
-                        <td>{registro.observacao || '-'}</td>
+                      <tr key={registro.id || `${idDoProcesso(registro)}-${registro.criadoEm || registro.dataRegistro || index}-${index}`}>
+                        {renderCelulaEditavel(registro, 'data', dataBR(registro.data || registro.dataRegistro), { tipo: 'date', rotulo: 'data' })}
+                        {renderCelulaEditavel(registro, 'modalidade', registro.modalidade || 'Dedicado', {
+                          tipo: 'select', rotulo: 'modalidade',
+                          opcoes: [{ value: 'Dedicado', label: 'Dedicado' }, { value: 'Fracionado', label: 'Fracionado' }],
+                        })}
+                        {renderCelulaEditavel(registro, 'transportadora', registro.transportadora || '-', {
+                          tipo: 'select', rotulo: 'transportadora',
+                          opcoes: [...new Set([registro.transportadora, ...transportadoras].filter(Boolean))]
+                            .map((nome) => ({ value: nome, label: nome })),
+                        })}
+                        {renderCelulaEditavel(registro, 'processo', registro.processo || registro.viagem || '-', { rotulo: 'processo / NF' })}
+                        {renderCelulaEditavel(registro, 'indicadores', registro.tipoOcorrencia || indicadoresDoRegistro(registro).join(', ') || '-', {
+                          rotulo: 'indicadores afetados',
+                          placeholder: 'Coleta, Entrega, Resposta, Frota, Ocorrência',
+                          title: `Use os nomes separados por vírgula: ${NOMES_INDICADORES.join(', ')}`,
+                        })}
+                        <td className="sla-readonly-cell" title="Calculado automaticamente pelos indicadores afetados">{percentualTotalOcorrencia(registro)}</td>
+                        {renderCelulaEditavel(registro, 'evento', registro.evento || '-', { rotulo: 'tipo de desvio' })}
+                        {renderCelulaEditavel(registro, 'penalidade', registro.penalidade || 'Não', {
+                          tipo: 'select', rotulo: 'penalidade',
+                          opcoes: [
+                            { value: 'Não', label: 'Não' },
+                            { value: 'No Show', label: 'No Show' },
+                            { value: 'Atraso injustificado', label: 'Atraso injustificado' },
+                          ],
+                        })}
+                        {renderCelulaEditavel(registro, 'frete', moeda(registro.frete), { tipo: 'number', rotulo: 'frete' })}
+                        <td className="sla-readonly-cell" title="Calculado automaticamente pela penalidade">{moeda(descontoDoRegistro(registro))}</td>
+                        <td className="sla-readonly-cell" title="Frete menos desconto automático">{moeda(registro.freteLiquido ?? (Number(registro.frete || 0) - descontoDoRegistro(registro)))}</td>
+                        {renderCelulaEditavel(registro, 'observacao', registro.observacao || '-', { rotulo: 'observação' })}
                       </tr>
                     )) : <tr><td colSpan="12" className="sla-empty-cell">Nenhum registro no filtro selecionado.</td></tr>}
                   </tbody>
