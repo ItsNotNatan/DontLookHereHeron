@@ -343,10 +343,10 @@ export default function AcompFinan() {
                       <YAxis yAxisId="right" orientation="right" tickFormatter={v => `R$${(v/1000).toFixed(0)}K`} tick={{ fontSize: 10, fill: GRAY_MED }} />
                       <Tooltip content={<CustomTooltip />} />
                       <Legend wrapperStyle={{ fontSize: 12 }}/>
-                      <Bar yAxisId="left" dataKey="total" name="Gasto no Mês" fill={BLUE_MAIN} barSize={40}>
+                      <Bar yAxisId="left" dataKey="total" name="Gasto no Mês" fill={BLUE_MAIN} barSize={60}>
                         <LabelList dataKey="total" position="top" formatter={(val) => fmtK(val)} style={{ fontSize: 11, fill: GRAY_DARK, fontWeight: 'bold' }} />
                       </Bar>
-                      <Bar yAxisId="left" dataKey="realizadoSapTotal" name="Vlr. Realizado (SAP = SIM)" fill={SUCCESS} barSize={40}>
+                      <Bar yAxisId="left" dataKey="realizadoSapTotal" name="Vlr. Realizado (SAP = SIM)" fill={SUCCESS} barSize={60}>
                         <LabelList dataKey="realizadoSapTotal" position="top" formatter={(val) => fmtK(val)} style={{ fontSize: 11, fill: GRAY_DARK, fontWeight: 'bold' }} />
                       </Bar>
                       <Line yAxisId="right" type="monotone" dataKey="acumulado" name="Total Acumulado" stroke={ACCENT} strokeWidth={3} dot={{ r: 5, fill: ACCENT }} />
