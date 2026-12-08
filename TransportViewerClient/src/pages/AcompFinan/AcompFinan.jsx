@@ -43,7 +43,6 @@ const CustomTooltip = ({ active, payload, label }) => {
     </div>
   );
 };
-
 const KpiCard = ({ icon, label, value, sub, color, highlight }) => (
   <div className={`acomp-kpi-card ${highlight ? 'acomp-kpi-card--highlight' : ''}`}>
     <div className="acomp-kpi-card__header">
@@ -69,7 +68,7 @@ const ChartDataTable = ({ data, categoryKey, series }) => {
       <table className="chart-data-table">
         <thead>
           <tr>
-            <th style={{ width: '150px' }}></th> 
+            <th style={{ width: '150px' }}></th>
             {data.map((item, idx) => (
               <th key={idx}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
@@ -111,7 +110,7 @@ export default function AcompFinan() {
   const [atms, setAtms] = useState([]);
   const [projetosOficiais, setProjetosOficiais] = useState([]);
   const [carregando, setCarregando] = useState(true);
-  
+
   const [projetoSelecionado, setProjetoSelecionado] = useState({ value: 'TODOS', label: 'Todos os Projetos' });
   const [projetoAtivo, setProjetoAtivo] = useState('TODOS');
   const [activeTab, setActiveTab] = useState("overview");
@@ -124,7 +123,7 @@ export default function AcompFinan() {
           api.get('/admin/transportes'),
           api.get('/admin/projetos')
         ]);
-        
+
         setAtms(Array.isArray(respostaAtms.data) ? respostaAtms.data : []);
         setProjetosOficiais(Array.isArray(respostaProjetos.data) ? respostaProjetos.data : []);
 
@@ -145,7 +144,6 @@ export default function AcompFinan() {
       const nomeProjeto = p.descricao || p.nome_projeto || p.wbs || 'Projeto Sem Nome';
       return { value: nomeProjeto.toUpperCase().trim(), label: nomeProjeto };
     });
-    
     const opcoesUnicas = Array.from(new Map(opcoes.map(item => [item.value, item])).values())
       .sort((a, b) => a.label.localeCompare(b.label));
 
@@ -155,10 +153,10 @@ export default function AcompFinan() {
   const atmsDoProjeto = useMemo(() => {
     const atmsSeguros = Array.isArray(atms) ? atms : [];
     if (!projetoAtivo || projetoAtivo === 'TODOS') return atmsSeguros;
-    
+
     return atmsSeguros.filter(atm => {
       const pepLogistica = (atm.wbs || '').toUpperCase().trim();
-      const pepFinanceiro = (atm.faturamento?.elemento_pep_cc_wbs || '').toUpperCase().trim(); 
+      const pepFinanceiro = (atm.faturamento?.elemento_pep_cc_wbs || '').toUpperCase().trim();
       return pepLogistica === projetoAtivo || pepFinanceiro === projetoAtivo;
     });
   }, [atms, projetoAtivo]);
@@ -170,23 +168,39 @@ export default function AcompFinan() {
 
     let tGasto = 0;
     const mesesMap = {};
-    
+
     mesesAbrev.forEach((m, i) => {
-      mesesMap[i + 1] = { mes: m, num: i + 1, total: 0, count: 0, media: 0, previstoTotal: 0, realizadoTotal: 0 };
+      mesesMap[i + 1] = {
+        mes: m,
+        num: i + 1,
+        total: 0,
+        count: 0,
+        media: 0,
+        previstoTotal: 0,
+        realizadoTotal: 0,
+        realizadoSapTotal: 0,
+      };
     });
-    
+
     const transMap = {};
     const rotasMap = {};
     const motivosMap = {};
 
     atmsDoProjeto.forEach(atm => {
-      const previstoVal = Number(atm.faturamento?.valor_previsto) || Number(atm.valor_previsto) || 0;
+      const dadosFaturamento = Array.isArray(atm.faturamento)
+        ? (atm.faturamento[0] || {})
+        : (atm.faturamento || {});
+      const previstoVal = Number(dadosFaturamento.valor_previsto) || Number(atm.valor_previsto) || 0;
       const realizadoVal = Number(atm.valor_realizado) || 0;
-      
+      const registradoSap = String(dadosFaturamento.registrado_sap || atm.registrado_sap || '')
+        .trim()
+        .toUpperCase();
+      const realizadoSapVal = registradoSap === 'SIM' ? realizadoVal : 0;
+
       const valorEfetivo = realizadoVal > 0 ? realizadoVal : previstoVal;
       tGasto += valorEfetivo;
 
-      const dataStr = atm.faturamento?.data_emissao || atm.data_emissao || atm.data_solicitacao || atm.created_at;
+      const dataStr = dadosFaturamento.data_emissao || atm.data_emissao || atm.data_solicitacao || atm.created_at;
       if (dataStr) {
         let mesIndex;
         if (dataStr.includes('-')) {
@@ -200,6 +214,7 @@ export default function AcompFinan() {
           mesesMap[mesIndex].count += 1;
           mesesMap[mesIndex].previstoTotal += previstoVal;
           mesesMap[mesIndex].realizadoTotal += realizadoVal;
+          mesesMap[mesIndex].realizadoSapTotal += realizadoSapVal;
         }
       }
 
@@ -225,19 +240,17 @@ export default function AcompFinan() {
         motivosMap[mNome].total += valorEfetivo;
       }
     });
-
     let somaAcumulada = 0;
     const mData = Object.values(mesesMap)
       .filter(m => m.count > 0)
       .map(m => {
         somaAcumulada += m.total;
         return { ...m, media: m.total / m.count, acumulado: somaAcumulada };
-      }); 
+      });
 
     const dData = Object.values(mesesMap).map(m => {
       return { mes: m.mes, previsto: m.previstoTotal, realizado: m.realizadoTotal };
     });
-
     const tData = Object.values(transMap).map(t => ({ ...t, media: t.total / t.count })).sort((a, b) => b.total - a.total);
     const rData = Object.values(rotasMap).map(r => ({ ...r, media: r.total / r.count })).sort((a, b) => b.count - a.count);
     const motData = Object.values(motivosMap).sort((a, b) => b.count - a.count);
@@ -256,28 +269,28 @@ export default function AcompFinan() {
 
   const tabs = [
     { id: "overview",   label: "📊 Visão Geral" },
-    { id: "eficiencia", label: "⚖️ Eficiência Financeira" }, 
+    { id: "eficiencia", label: "⚖️ Eficiência Financeira" },
   ];
 
   return (
     <div className="acomp-wrapper">
-      
+
       <div style={{ padding: '20px 32px 10px', display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
         <div className="acomp-header__filter-group" style={{ minWidth: '400px' }}>
           <div style={{ flex: 1 }}>
-            <Select 
-              options={opcoesProjeto} 
-              value={projetoSelecionado} 
-              onChange={setProjetoSelecionado} 
-              placeholder="Busque o Projeto..." 
-              isSearchable 
-              styles={{ 
+            <Select
+              options={opcoesProjeto}
+              value={projetoSelecionado}
+              onChange={setProjetoSelecionado}
+              placeholder="Busque o Projeto..."
+              isSearchable
+              styles={{
                 control: (b) => ({ ...b, borderRadius: '8px', minHeight: '38px', border: '1px solid #cbd5e1' }),
                 menu: (b) => ({ ...b, zIndex: 9999 })
-              }} 
+              }}
             />
           </div>
-          <button 
+          <button
             className="acomp-header__btn-filter"
             onClick={() => setProjetoAtivo(projetoSelecionado?.value || '')}
           >
@@ -300,8 +313,8 @@ export default function AcompFinan() {
         <>
           <div className="acomp-tabs">
             {tabs.map(t => (
-              <button 
-                key={t.id} 
+              <button
+                key={t.id}
                 onClick={() => setActiveTab(t.id)}
                 className={`acomp-tabs__btn ${activeTab === t.id ? 'acomp-tabs__btn--active' : ''}`}
               >
@@ -321,7 +334,7 @@ export default function AcompFinan() {
                 </div>
 
                 <div className="acomp-card">
-                  <SectionHeader title="Gastos no Projeto" subtitle="Custo do mês (Barras) vs Acumulado (Linha)" />
+                  <SectionHeader title="Gastos no Projeto" subtitle="Gasto no mês e Vlr. Realizado com SAP = SIM (Barras) vs Acumulado (Linha)" />
                   <ResponsiveContainer width="100%" height={300}>
                     <ComposedChart data={monthlyData} margin={{ top: 20 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke={BLUE_PALE} vertical={false} />
@@ -331,18 +344,22 @@ export default function AcompFinan() {
                       <Tooltip content={<CustomTooltip />} />
                       <Legend wrapperStyle={{ fontSize: 12 }}/>
                       <Bar yAxisId="left" dataKey="total" name="Gasto no Mês" fill={BLUE_MAIN} barSize={40}>
-                          <LabelList dataKey="total" position="top" formatter={(val) => fmtK(val)} style={{ fontSize: 11, fill: GRAY_DARK, fontWeight: 'bold' }} />
+                        <LabelList dataKey="total" position="top" formatter={(val) => fmtK(val)} style={{ fontSize: 11, fill: GRAY_DARK, fontWeight: 'bold' }} />
+                      </Bar>
+                      <Bar yAxisId="left" dataKey="realizadoSapTotal" name="Vlr. Realizado (SAP = SIM)" fill={SUCCESS} barSize={40}>
+                        <LabelList dataKey="realizadoSapTotal" position="top" formatter={(val) => fmtK(val)} style={{ fontSize: 11, fill: GRAY_DARK, fontWeight: 'bold' }} />
                       </Bar>
                       <Line yAxisId="right" type="monotone" dataKey="acumulado" name="Total Acumulado" stroke={ACCENT} strokeWidth={3} dot={{ r: 5, fill: ACCENT }} />
                     </ComposedChart>
                   </ResponsiveContainer>
-                  <ChartDataTable 
-                    data={monthlyData} 
-                    categoryKey="mes" 
+                  <ChartDataTable
+                    data={monthlyData}
+                    categoryKey="mes"
                     series={[
                       { key: 'total', name: 'Gasto no Mês', color: BLUE_MAIN, formatter: fmt },
+                      { key: 'realizadoSapTotal', name: 'Vlr. Realizado (SAP = SIM)', color: SUCCESS, formatter: fmt },
                       { key: 'acumulado', name: 'Total Acumulado', color: ACCENT, formatter: fmt }
-                    ]} 
+                    ]}
                   />
                 </div>
 
@@ -355,7 +372,7 @@ export default function AcompFinan() {
                       <YAxis tickFormatter={v => `R$ ${(v/1000).toFixed(0)}K`} tick={{ fontSize: 10, fill: GRAY_MED }} />
                       <Tooltip content={<CustomTooltip />} />
                       <Legend wrapperStyle={{ fontSize: 12 }} />
-                      
+
                       <Bar dataKey="realizado" name="Gasto Realizado" barSize={40}>
                         {desvioMensalData.map((entry, index) => {
                           const corBarra = entry.realizado > entry.previsto ? DANGER : BLUE_LIGHT;
@@ -367,13 +384,13 @@ export default function AcompFinan() {
                       <Line type="monotone" dataKey="previsto" name="Orçamento Previsto" stroke={ACCENT} strokeWidth={3} dot={{ r: 5, fill: ACCENT }} />
                     </ComposedChart>
                   </ResponsiveContainer>
-                  <ChartDataTable 
-                    data={desvioMensalData} 
-                    categoryKey="mes" 
+                  <ChartDataTable
+                    data={desvioMensalData}
+                    categoryKey="mes"
                     series={[
                       { key: 'previsto', name: 'Previsto', color: ACCENT, formatter: fmt },
                       { key: 'realizado', name: 'Realizado', color: BLUE_LIGHT, formatter: fmt }
-                    ]} 
+                    ]}
                   />
                 </div>
               </div>
@@ -382,7 +399,6 @@ export default function AcompFinan() {
             {/* ══════════════ EFICIÊNCIA FINANCEIRA ══════════════ */}
             {activeTab === "eficiencia" && (
               <div className="acomp-layout-col">
-                
                 <SectionHeader title="Eficiência de Rotas" subtitle="Comparativo Unificado: Volume de Viagens vs Ticket Médio" />
                 <div className="acomp-card" style={{ marginBottom: '20px' }}>
                   <ResponsiveContainer width="100%" height={350}>
@@ -393,7 +409,7 @@ export default function AcompFinan() {
                       <YAxis yAxisId="right" orientation="right" tickFormatter={v => `R$${(v/1000).toFixed(0)}K`} tick={{ fontSize: 10, fill: GRAY_MED }} />
                       <Tooltip content={<CustomTooltip />} />
                       <Legend wrapperStyle={{ fontSize: 12 }} />
-                      
+
                       <Bar yAxisId="left" dataKey="count" name="Qtd. de Fretes" fill={BLUE_MAIN} barSize={35} radius={[4, 4, 0, 0]}>
                         <LabelList dataKey="count" position="top" style={{ fontSize: 11, fill: GRAY_DARK, fontWeight: 'bold' }} />
                       </Bar>
@@ -402,13 +418,13 @@ export default function AcompFinan() {
                       </Bar>
                     </BarChart>
                   </ResponsiveContainer>
-                  <ChartDataTable 
-                    data={rotasData.slice(0, 5)} 
-                    categoryKey="rota" 
+                  <ChartDataTable
+                    data={rotasData.slice(0, 5)}
+                    categoryKey="rota"
                     series={[
                       { key: 'count', name: 'Qtd. de Fretes', color: BLUE_MAIN },
                       { key: 'media', name: 'Custo Médio', color: ACCENT, formatter: fmt }
-                    ]} 
+                    ]}
                   />
                 </div>
 
@@ -422,7 +438,7 @@ export default function AcompFinan() {
                       <YAxis yAxisId="right" orientation="right" tickFormatter={v => `R$${(v/1000).toFixed(0)}K`} tick={{ fontSize: 10, fill: GRAY_MED }} />
                       <Tooltip content={<CustomTooltip />} />
                       <Legend wrapperStyle={{ fontSize: 12 }} />
-                      
+
                       <Bar yAxisId="left" dataKey="count" name="Qtd. de Fretes" fill={BLUE_LIGHT} barSize={35} radius={[4, 4, 0, 0]}>
                         <LabelList dataKey="count" position="top" style={{ fontSize: 11, fill: GRAY_DARK, fontWeight: 'bold' }} />
                       </Bar>
@@ -431,18 +447,17 @@ export default function AcompFinan() {
                       </Bar>
                     </BarChart>
                   </ResponsiveContainer>
-                  <ChartDataTable 
-                    data={transportadorasData.slice(0, 5)} 
-                    categoryKey="nome" 
+                  <ChartDataTable
+                    data={transportadorasData.slice(0, 5)}
+                    categoryKey="nome"
                     series={[
                       { key: 'count', name: 'Qtd. de Fretes', color: BLUE_LIGHT },
                       { key: 'media', name: 'Custo Médio', color: ACCENT, formatter: fmt }
-                    ]} 
+                    ]}
                   />
                 </div>
-
                 <SectionHeader title="Quantidade de Fretes por Tipo de Divergência" subtitle="Veja o volume exato de fretes impactados para cada motivo registado." />
-                
+
                 {motivosData && motivosData.length > 0 ? (
                   <div className="acomp-card" style={{ marginBottom: '20px' }}>
                     <ResponsiveContainer width="100%" height={350}>
@@ -452,19 +467,18 @@ export default function AcompFinan() {
                         <YAxis orientation="left" tick={{ fontSize: 10, fill: GRAY_MED }} />
                         <Tooltip content={<CustomTooltip />} />
                         <Legend wrapperStyle={{ fontSize: 12 }} />
-                        
+
                         <Bar dataKey="count" name="Quantidade de Fretes" fill={DANGER} barSize={40} radius={[4, 4, 0, 0]}>
                           <LabelList dataKey="count" position="top" style={{ fontSize: 12, fill: GRAY_DARK, fontWeight: 'bold' }} />
                         </Bar>
                       </BarChart>
                     </ResponsiveContainer>
-                    
-                    <ChartDataTable 
-                      data={motivosData.slice(0, 10)} 
-                      categoryKey="nome" 
+                    <ChartDataTable
+                      data={motivosData.slice(0, 10)}
+                      categoryKey="nome"
                       series={[
                         { key: 'count', name: 'Quantidade de Fretes', color: DANGER }
-                      ]} 
+                      ]}
                     />
                   </div>
                 ) : (
