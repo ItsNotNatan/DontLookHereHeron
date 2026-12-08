@@ -1,8 +1,28 @@
 // src/componentes/FiltroOP/FiltroOP.jsx
 import React, { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import Select from 'react-select';
+import Select, { components } from 'react-select';
 import './FiltroOP.css';
+
+
+// Input personalizado para transformar colagens do Excel em seleções múltiplas.
+const InputComColagem = (props) => {
+  const handlePaste = (event) => {
+    const texto = event.clipboardData?.getData('text/plain')
+      || event.clipboardData?.getData('text')
+      || '';
+    const selecionarColados = props.selectProps?.onPasteMultiplos;
+
+    if (!texto.trim() || typeof selecionarColados !== 'function') return;
+
+    // Só impede a colagem normal quando pelo menos uma opção foi reconhecida.
+    if (selecionarColados(texto)) {
+      event.preventDefault();
+    }
+  };
+
+  return <components.Input {...props} onPaste={handlePaste} />;
+};
 
 const XCircle = ({ size = 20, className = "" }) => (
   <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><circle cx="12" cy="12" r="10" /><line x1="15" y1="9" x2="9" y2="15" /><line x1="9" y1="9" x2="15" y2="15" /></svg>
@@ -112,6 +132,53 @@ export default function FiltroOP({ atms, filtros, onFiltroChange, onLimpar, aber
     return str.split(',').filter(Boolean).map(v => ({ value: v.trim(), label: v.trim() }));
   };
 
+
+  // Reconhece valores colados (uma linha por item, como ao copiar uma coluna do Excel).
+  const handleMultiSelectPaste = (name, texto, opcoes) => {
+    const termos = String(texto)
+      .split(/[\r\n\t;,]+/)
+      .map(valor => valor.trim())
+      .filter(Boolean);
+
+    if (termos.length === 0) return false;
+
+    const opcoesPorValor = new Map(
+      opcoes.map(opcao => [
+        String(opcao.value).trim().toLocaleLowerCase('pt-BR'),
+        opcao
+      ])
+    );
+
+    const encontrados = termos
+      .map(termo => opcoesPorValor.get(termo.toLocaleLowerCase('pt-BR')))
+      .filter(Boolean);
+
+    if (encontrados.length === 0) return false;
+
+    // Mantém o que já estava selecionado e evita tags duplicadas.
+    const selecionados = [...getMultiValue(filtros[name]), ...encontrados];
+    const unicos = new Map();
+
+    selecionados.forEach(opcao => {
+      const chave = String(opcao.value).trim().toLocaleLowerCase('pt-BR');
+      if (!unicos.has(chave)) unicos.set(chave, opcao);
+    });
+
+    onFiltroChange({
+      target: {
+        name,
+        value: Array.from(unicos.values()).map(opcao => opcao.value).join(',')
+      }
+    });
+
+    return true;
+  };
+
+  const getPasteProps = (name, opcoes) => ({
+    components: { Input: InputComColagem },
+    onPasteMultiplos: (texto) => handleMultiSelectPaste(name, texto, opcoes)
+  });
+
   const getMultiValueData = (str) => {
     if (!str) return [];
     return str.split(',').filter(Boolean).map(v => {
@@ -177,7 +244,7 @@ export default function FiltroOP({ atms, filtros, onFiltroChange, onLimpar, aber
                 </div>
               </div>
               {modoId === 'especifico' ? (
-                <Select isMulti options={opcoesFiltro.ids} value={getMultiValue(filtros.id)} onChange={(opts) => handleMultiSelectChange('id', opts)} placeholder="Selecionar IDs..." styles={selectStyles} />
+                <Select isMulti {...getPasteProps('id', opcoesFiltro.ids)} options={opcoesFiltro.ids} value={getMultiValue(filtros.id)} onChange={(opts) => handleMultiSelectChange('id', opts)} placeholder="Selecionar IDs..." styles={selectStyles} />
               ) : (
                 <div className="range-container">
                   <div className="range-item"><Select options={opcoesFiltro.ids} value={rangeId.currentDe} onChange={(opt) => handleRangeChange('id', 'de', opt)} placeholder="De" styles={selectStyles} isClearable /></div>
@@ -197,7 +264,7 @@ export default function FiltroOP({ atms, filtros, onFiltroChange, onLimpar, aber
                 </div>
               </div>
               {modoWbs === 'especifico' ? (
-                <Select isMulti options={opcoesFiltro.wbs} value={getMultiValue(filtros.wbs)} onChange={(opts) => handleMultiSelectChange('wbs', opts)} placeholder="Selecionar WBS..." styles={selectStyles} />
+                <Select isMulti {...getPasteProps('wbs', opcoesFiltro.wbs)} options={opcoesFiltro.wbs} value={getMultiValue(filtros.wbs)} onChange={(opts) => handleMultiSelectChange('wbs', opts)} placeholder="Selecionar WBS..." styles={selectStyles} />
               ) : (
                 <div className="range-container">
                   <div className="range-item"><Select options={opcoesFiltro.wbs} value={rangeWbs.currentDe} onChange={(opt) => handleRangeChange('wbs', 'de', opt)} placeholder="De" styles={selectStyles} isClearable /></div>
@@ -217,7 +284,7 @@ export default function FiltroOP({ atms, filtros, onFiltroChange, onLimpar, aber
                 </div>
               </div>
               {modoPedido === 'especifico' ? (
-                <Select isMulti options={opcoesFiltro.pedidos} value={getMultiValue(filtros.pedido)} onChange={(opts) => handleMultiSelectChange('pedido', opts)} placeholder="Selecionar PCs..." styles={selectStyles} />
+                <Select isMulti {...getPasteProps('pedido', opcoesFiltro.pedidos)} options={opcoesFiltro.pedidos} value={getMultiValue(filtros.pedido)} onChange={(opts) => handleMultiSelectChange('pedido', opts)} placeholder="Selecionar PCs..." styles={selectStyles} />
               ) : (
                 <div className="range-container">
                   <div className="range-item"><Select options={opcoesFiltro.pedidos} value={rangePedido.currentDe} onChange={(opt) => handleRangeChange('pedido', 'de', opt)} placeholder="De" styles={selectStyles} isClearable /></div>
@@ -237,7 +304,7 @@ export default function FiltroOP({ atms, filtros, onFiltroChange, onLimpar, aber
                 </div>
               </div>
               {modoNf === 'especifico' ? (
-                <Select isMulti options={opcoesFiltro.nfs} value={getMultiValue(filtros.nf)} onChange={(opts) => handleMultiSelectChange('nf', opts)} placeholder="Selecionar NFs..." styles={selectStyles} />
+                <Select isMulti {...getPasteProps('nf', opcoesFiltro.nfs)} options={opcoesFiltro.nfs} value={getMultiValue(filtros.nf)} onChange={(opts) => handleMultiSelectChange('nf', opts)} placeholder="Selecionar NFs..." styles={selectStyles} />
               ) : (
                 <div className="range-container">
                   <div className="range-item"><Select options={opcoesFiltro.nfs} value={rangeNf.currentDe} onChange={(opt) => handleRangeChange('nf', 'de', opt)} placeholder="De" styles={selectStyles} isClearable /></div>
@@ -257,7 +324,7 @@ export default function FiltroOP({ atms, filtros, onFiltroChange, onLimpar, aber
                 </div>
               </div>
               {modoData === 'especifico' ? (
-                <Select isMulti options={opcoesFiltro.datas} value={getMultiValueData(filtros.data_especifica)} onChange={(opts) => handleMultiSelectChange('data_especifica', opts)} placeholder="Selecionar dias..." styles={selectStyles} noOptionsMessage={() => "Nenhuma data encontrada"} />
+                <Select isMulti {...getPasteProps('data_especifica', opcoesFiltro.datas)} options={opcoesFiltro.datas} value={getMultiValueData(filtros.data_especifica)} onChange={(opts) => handleMultiSelectChange('data_especifica', opts)} placeholder="Selecionar dias..." styles={selectStyles} noOptionsMessage={() => "Nenhuma data encontrada"} />
               ) : (
                 <div className="range-container">
                   <div className="range-item">
@@ -291,7 +358,7 @@ export default function FiltroOP({ atms, filtros, onFiltroChange, onLimpar, aber
                 <label className="filtro-label">Status</label>
                 <span className="tag-badge">Específicos (Tags)</span>
               </div>
-              <Select isMulti options={opcoesFiltro.status} value={getMultiValue(filtros.status)} onChange={(opts) => handleMultiSelectChange('status', opts)} placeholder="Ex: Entregue..." styles={selectStyles} />
+              <Select isMulti {...getPasteProps('status', opcoesFiltro.status)} options={opcoesFiltro.status} value={getMultiValue(filtros.status)} onChange={(opts) => handleMultiSelectChange('status', opts)} placeholder="Ex: Entregue..." styles={selectStyles} />
             </div>
 
             {/* BLOCO: TRANSPORTADORA */}
@@ -300,7 +367,7 @@ export default function FiltroOP({ atms, filtros, onFiltroChange, onLimpar, aber
                 <label className="filtro-label">Transportadora</label>
                 <span className="tag-badge">Específicos (Tags)</span>
               </div>
-              <Select isMulti options={opcoesFiltro.transportadoras} value={getMultiValue(filtros.transportadora)} onChange={(opts) => handleMultiSelectChange('transportadora', opts)} placeholder="Selecionar Transportadoras..." styles={selectStyles} />
+              <Select isMulti {...getPasteProps('transportadora', opcoesFiltro.transportadoras)} options={opcoesFiltro.transportadoras} value={getMultiValue(filtros.transportadora)} onChange={(opts) => handleMultiSelectChange('transportadora', opts)} placeholder="Selecionar Transportadoras..." styles={selectStyles} />
             </div>
 
             {/* BLOCO: SOLICITANTE */}
@@ -309,7 +376,7 @@ export default function FiltroOP({ atms, filtros, onFiltroChange, onLimpar, aber
                 <label className="filtro-label">Solicitante(s)</label>
                 <span className="tag-badge">Específicos (Tags)</span>
               </div>
-              <Select isMulti options={opcoesFiltro.solicitantes} value={getMultiValue(filtros.solicitante)} onChange={(opts) => handleMultiSelectChange('solicitante', opts)} placeholder="Selecionar Solicitantes..." styles={selectStyles} />
+              <Select isMulti {...getPasteProps('solicitante', opcoesFiltro.solicitantes)} options={opcoesFiltro.solicitantes} value={getMultiValue(filtros.solicitante)} onChange={(opts) => handleMultiSelectChange('solicitante', opts)} placeholder="Selecionar Solicitantes..." styles={selectStyles} />
             </div>
 
           </div>
