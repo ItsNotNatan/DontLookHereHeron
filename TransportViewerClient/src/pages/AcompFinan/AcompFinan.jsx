@@ -23,6 +23,28 @@ const DANGER      = "#EF4444";
 const fmt = (v) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(v || 0);
 const fmtK = (v) => (v || 0) >= 1000000 ? `R$ ${(v / 1000000).toFixed(2)}M` : (v || 0) >= 1000 ? `R$ ${(v / 1000).toFixed(0)}K` : fmt(v);
 
+// Converte tanto números da API quanto valores monetários em texto (ex.: "R$ 1.234,56").
+const valorParaNumero = (valor) => {
+  if (typeof valor === "number") return Number.isFinite(valor) ? valor : 0;
+  if (valor === null || valor === undefined || valor === "") return 0;
+
+  const texto = String(valor).trim().replace(/[^0-9,.-]/g, "");
+  if (!texto) return 0;
+
+  const normalizado = texto.includes(",")
+    ? texto.replace(/\./g, "").replace(",", ".")
+    : texto;
+
+  const numero = Number(normalizado);
+  return Number.isFinite(numero) ? numero : 0;
+};
+
+const textoNormalizado = (valor) => String(valor ?? "")
+  .normalize("NFD")
+  .replace(/[\u0300-\u036f]/g, "")
+  .trim()
+  .toUpperCase();
+
 const mesesAbrev = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
 
 // ─── ICONS & COMPONENTES VISUAIS ────────────────────────────────────────────
@@ -190,12 +212,13 @@ export default function AcompFinan() {
       const dadosFaturamento = Array.isArray(atm.faturamento)
         ? (atm.faturamento[0] || {})
         : (atm.faturamento || {});
-      const previstoVal = Number(dadosFaturamento.valor_previsto) || Number(atm.valor_previsto) || 0;
-      const realizadoVal = Number(atm.valor_realizado) || 0;
-      const registradoSap = String(dadosFaturamento.registrado_sap || atm.registrado_sap || '')
-        .trim()
-        .toUpperCase();
-      const realizadoSapVal = registradoSap === 'SIM' ? realizadoVal : 0;
+      const previstoVal = valorParaNumero(dadosFaturamento.valor_previsto ?? atm.valor_previsto);
+      // O ADM exibe "Vlr. Realizado" diretamente de pedidos_atm.valor_realizado.
+      const realizadoVal = valorParaNumero(atm.valor_realizado ?? dadosFaturamento.valor_realizado);
+      const registradoSap = textoNormalizado(dadosFaturamento.registrado_sap || atm.registrado_sap);
+      // Aceita "SIM" e variações descritivas como "SIM (Concluído)".
+      const sapEstaRegistrado = registradoSap.startsWith('SIM');
+      const realizadoSapVal = sapEstaRegistrado ? realizadoVal : 0;
 
       const valorEfetivo = realizadoVal > 0 ? realizadoVal : previstoVal;
       tGasto += valorEfetivo;
@@ -343,10 +366,10 @@ export default function AcompFinan() {
                       <YAxis yAxisId="right" orientation="right" tickFormatter={v => `R$${(v/1000).toFixed(0)}K`} tick={{ fontSize: 10, fill: GRAY_MED }} />
                       <Tooltip content={<CustomTooltip />} />
                       <Legend wrapperStyle={{ fontSize: 12 }}/>
-                      <Bar yAxisId="left" dataKey="total" name="Gasto no Mês" fill={BLUE_MAIN} barSize={60}>
+                      <Bar yAxisId="left" dataKey="total" name="Gasto no Mês" fill={BLUE_MAIN} barSize={40}>
                         <LabelList dataKey="total" position="top" formatter={(val) => fmtK(val)} style={{ fontSize: 11, fill: GRAY_DARK, fontWeight: 'bold' }} />
                       </Bar>
-                      <Bar yAxisId="left" dataKey="realizadoSapTotal" name="Vlr. Realizado (SAP = SIM)" fill={SUCCESS} barSize={60}>
+                      <Bar yAxisId="left" dataKey="realizadoSapTotal" name="Vlr. Realizado (SAP = SIM)" fill={SUCCESS} barSize={40}>
                         <LabelList dataKey="realizadoSapTotal" position="top" formatter={(val) => fmtK(val)} style={{ fontSize: 11, fill: GRAY_DARK, fontWeight: 'bold' }} />
                       </Bar>
                       <Line yAxisId="right" type="monotone" dataKey="acumulado" name="Total Acumulado" stroke={ACCENT} strokeWidth={3} dot={{ r: 5, fill: ACCENT }} />
