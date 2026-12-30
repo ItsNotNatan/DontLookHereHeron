@@ -5,11 +5,9 @@ import { useCargasContext } from '../../components/context/CargasContext.jsx';
 import * as THREE from 'three';
 import './MedidorCargas.css';
 
-// Usamos as constantes locais em vez do banco
 import { VEHICLES, getGC } from '../../components/CargoForm/constants';
 import { buildVehicle, placeCargos } from './engine3D';
 
-// Componentes modulares
 import ModalRelatorio from '../../components/ModalRelatorio/ModalRelatorio';
 import SidebarCargas from './SidebarCargas';
 import StatsBar from './StatsBar';
@@ -18,7 +16,6 @@ export default function MedidorCargas() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  // 🟢 O CÉREBRO CENTRAL (Contexto)
   const { cargasGlobais: cargas, setCargasGlobais: setCargas } = useCargasContext() || { cargasGlobais: [], setCargasGlobais: () => {} };
 
   const [veiculosBD, setVeiculosBD] = useState([]);
@@ -46,12 +43,12 @@ export default function MedidorCargas() {
     dragging: false, dragObj: null, dragPlane: null, dragOff: null,
     hovered: null, posOv: {}, nextId: 0,
     selCid: null, mode: 'orbit', selVeh: null,
-    selPosKey: null // NOVO: Guarda a chave única da instância da caixa clicada
+    selPosKey: null
   }).current;
 
-  useEffect(() => { tState.selCid = selCid; }, [selCid]);
-  useEffect(() => { tState.mode = mode; }, [mode]);
-  useEffect(() => { tState.selVeh = selVeh; }, [selVeh]);
+  useEffect(() => { tState.selCid = selCid; }, [selCid, tState]);
+  useEffect(() => { tState.mode = mode; }, [mode, tState]);
+  useEffect(() => { tState.selVeh = selVeh; }, [selVeh, tState]);
 
   useEffect(() => {
     setVeiculosBD(VEHICLES);
@@ -68,7 +65,7 @@ export default function MedidorCargas() {
 
   const toM = (v) => unit === 'cm' ? v / 100 : v;
   const fmt = (v) => unit === 'm' ? v.toFixed(2) + 'm' : (v * 100).toFixed(0) + 'cm';
-  
+
   const totalVol = () => {
     if (!cargas) return 0;
     return cargas.reduce((s, c) => s + (parseFloat(c.comprimento || 0) * parseFloat(c.largura || 0) * parseFloat(c.altura || 0) * parseInt(c.quantidade || 1)), 0);
@@ -83,7 +80,7 @@ export default function MedidorCargas() {
     if (!cargas || !cargas.length) return '';
     const vol = totalVol();
     const area = totalArea();
-    
+
     const bv = v.vol || (v.L * v.W * v.H);
     const ba = v.type === 'ddeck' ? (v.L * v.W * 2) : (v.L * v.W);
 
@@ -92,24 +89,18 @@ export default function MedidorCargas() {
     if (vol / bv > 0.85 || area / ba > 0.85) return 'tight';
     return 'ok';
   };
-  
-  // NOVO: Atualizamos esta função para procurar a caixa exata que foi clicada
+
   const getSelMesh = (cid) => {
     if (!tState.cargoGrp) return null;
-    
-    // 1. Tenta encontrar a caixa EXATA que o utilizador clicou 
-    // Garantimos também que a chave começa com o ID selecionado (ex: "123_0" pertence ao cid 123)
     if (tState.selPosKey && tState.selPosKey.startsWith(String(cid))) {
       const exactMesh = tState.cargoGrp.children.find(
         c => c.isMesh && c.userData.movable && c.userData.posKey === tState.selPosKey
       );
       if (exactMesh) return exactMesh;
     }
-
-    // 2. Fallback: Se não encontrarmos a exata, pega a primeira caixa do grupo
     return tState.cargoGrp.children.find(c => c.isMesh && c.userData.movable && c.userData.cid === cid);
   };
-  
+
   const updateSelBar = (mesh) => {
     if (!mesh) {
       if (selBarWrapperRef.current) selBarWrapperRef.current.style.display = 'none';
@@ -132,7 +123,7 @@ export default function MedidorCargas() {
       if (refs.pz) refs.pz.value = mesh.position.z.toFixed(3);
     }
   };
-  
+
   const syncEdges = (mesh) => {
     tState.cargoGrp.children.forEach(c => {
       if (c.isLineSegments && c.userData.linkedTo === mesh.uuid) c.position.copy(mesh.position);
@@ -147,13 +138,17 @@ export default function MedidorCargas() {
     const z = tState.radius * Math.sin(tState.phi) * Math.cos(tState.theta);
     tState.cam.position.set(x + tState.panX, Math.max(0.3, y + tState.panY), z);
     tState.cam.lookAt(tState.panX, tState.panY, 0);
-  }, []);
-  
-  const resetCam = () => {
-    const v = veiculosBD.find(x => x.id === tState.selVeh);
+  }, [tState]);
+
+  const resetCam = (overrideId) => {
+    const targetId = typeof overrideId === 'string' ? overrideId : tState.selVeh;
+    const v = veiculosBD.find(x => x.id === targetId);
     if (!v) return;
-    tState.radius = Math.max(v.L, v.H) * 1.9 + 8;
-    tState.theta = 0.7; tState.phi = 0.42; tState.panX = 0;
+    const visualLength = v.totalL ? v.totalL + 3.5 : (v.openBed ? v.L + 3.5 : v.L);
+    tState.radius = Math.max(visualLength, v.H) * 1.8 + 8;
+    tState.theta = 0.7;
+    tState.phi = 0.42;
+    tState.panX = v.type === 'lowboy' ? 1.5 : (v.openBed ? 0.8 : 0);
     tState.panY = v.H * 0.5;
     updateCam();
   };
@@ -221,14 +216,14 @@ export default function MedidorCargas() {
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     tState.scene.add(sun);
-    
+
     const fill = new THREE.DirectionalLight(0xffffff, 1.2);
     fill.position.set(-25, 15, -20); tState.scene.add(fill);
     tState.scene.add(new THREE.HemisphereLight(0xffffff, 0xe2e8f0, 0.8));
 
     const grid = new THREE.GridHelper(160, 100, 0x94a3b8, 0xcbd5e1);
     tState.scene.add(grid);
-    
+
     const fMesh = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.ShadowMaterial({ opacity: 0.1 }));
     fMesh.rotation.x = -Math.PI / 2; fMesh.receiveShadow = true;
     tState.scene.add(fMesh);
@@ -237,7 +232,7 @@ export default function MedidorCargas() {
     tState.cargoGrp = new THREE.Group(); tState.scene.add(tState.cargoGrp);
     tState.dragPlane = new THREE.Plane();
     tState.dragOff = new THREE.Vector3();
-    
+
     let reqId;
     const loop = () => {
       reqId = requestAnimationFrame(loop);
@@ -249,7 +244,7 @@ export default function MedidorCargas() {
       if (!wrapRef.current || !tState.cam || !tState.renderer) return;
       const width = wrapRef.current.clientWidth;
       const height = wrapRef.current.clientHeight;
-      if (width === 0 || height === 0) return; 
+      if (width === 0 || height === 0) return;
       tState.cam.aspect = width / height;
       tState.cam.updateProjectionMatrix();
       tState.renderer.setSize(width, height);
@@ -302,14 +297,14 @@ export default function MedidorCargas() {
     setTimeout(() => { checkAllCollisions(); }, 50);
 
   }, [selVeh, cargas, selCid, veiculosBD, tState, checkAllCollisions]);
-  
+
   useEffect(() => { buildScene(); }, [selVeh, cargas, buildScene]);
 
   const getNDC = (e) => {
     const r = tState.renderer.domElement.getBoundingClientRect();
     return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   };
-  
+
   const getHit = (ndc) => {
     tState.raycaster.setFromCamera(ndc, tState.cam);
     const meshes = tState.cargoGrp.children.filter(c => c.isMesh && c.userData.movable);
@@ -324,7 +319,7 @@ export default function MedidorCargas() {
       if (hit && hit.object.userData.movable) {
         tState.dragging = true; tState.dragObj = hit.object;
         setSelCid(hit.object.userData.cid);
-        tState.selPosKey = hit.object.userData.posKey; // NOVO: Armazena exatamente qual foi clicada
+        tState.selPosKey = hit.object.userData.posKey;
         const ch = tState.dragObj.geometry.parameters.height;
         tState.dragPlane.set(new THREE.Vector3(0, 1, 0), -(tState.dragObj.position.y - ch / 2));
         const pt = new THREE.Vector3();
@@ -336,7 +331,7 @@ export default function MedidorCargas() {
         const hit2 = getHit(getNDC(e));
         if (hit2 && hit2.object.userData.movable) {
           setSelCid(hit2.object.userData.cid);
-          tState.selPosKey = hit2.object.userData.posKey; // NOVO: Armazena a identidade única
+          tState.selPosKey = hit2.object.userData.posKey;
         }
         tState.orbiting = true;
       }
@@ -348,28 +343,28 @@ export default function MedidorCargas() {
     const dx = e.clientX - tState.lastMX;
     const dy = e.clientY - tState.lastMY;
     tState.lastMX = e.clientX; tState.lastMY = e.clientY;
-    
+
     if (tState.dragging && tState.dragObj) {
       tState.raycaster.setFromCamera(getNDC(e), tState.cam);
       const pt = new THREE.Vector3();
-      
+
       if (tState.raycaster.ray.intersectPlane(tState.dragPlane, pt)) {
         const v = veiculosBD.find(x => x.id === tState.selVeh);
         if (!v) return;
-        
-        const proposedX = pt.x - tState.dragOff.x; 
+
+        const proposedX = pt.x - tState.dragOff.x;
         const proposedZ = pt.z - tState.dragOff.z;
-        
+
         const hw = v.L / 2, hd = v.W / 2;
         const chl = tState.dragObj.geometry.parameters.width / 2;
         const chd = tState.dragObj.geometry.parameters.depth / 2;
-        
+
         const clampedX = Math.max(-hw + chl, Math.min(hw - chl, proposedX));
         const clampedZ = Math.max(-hd + chd, Math.min(hd - chd, proposedZ));
 
         tState.dragObj.position.x = clampedX;
         tState.dragObj.position.z = clampedZ;
-        
+
         syncEdges(tState.dragObj);
         const key = tState.dragObj.userData.posKey;
         if (key) tState.posOv[key] = { x: tState.dragObj.position.x, y: tState.dragObj.position.y, z: tState.dragObj.position.z };
@@ -378,7 +373,7 @@ export default function MedidorCargas() {
       }
       return;
     }
-    
+
     if (tState.orbiting) {
       tState.theta -= dx * 0.007;
       tState.phi = Math.max(0.04, Math.min(Math.PI / 2 - 0.03, tState.phi - dy * 0.007));
@@ -386,11 +381,11 @@ export default function MedidorCargas() {
     }
     if (tState.panning) {
       const s = tState.radius * 0.0014;
-      tState.panX -= dx * s; 
-      tState.panY -= dy * s; 
+      tState.panX -= dx * s;
+      tState.panY -= dy * s;
       updateCam();
     }
-    
+
     if (tState.mode === 'drag') {
       const hit = getHit(getNDC(e));
       const obj = hit ? hit.object : null;
@@ -416,9 +411,9 @@ export default function MedidorCargas() {
       checkAllCollisions();
     }
   };
-  
+
   const onWheel = (e) => { tState.radius = Math.max(1.5, Math.min(130, tState.radius + e.deltaY * 0.05)); updateCam(); };
-  
+
   useEffect(() => {
     if (!tState.cargoGrp) return;
     tState.cargoGrp.children.forEach(c => {
@@ -432,8 +427,8 @@ export default function MedidorCargas() {
         }
       }
     });
-  }, [selCid, tState, hasOverlap]); 
-  
+  }, [selCid, tState, hasOverlap]);
+
   useEffect(() => {
     if (canvasRef.current) canvasRef.current.style.cursor = mode === 'drag' ? 'crosshair' : 'default';
     if (mode === 'orbit' && tState.hovered) {
@@ -444,15 +439,15 @@ export default function MedidorCargas() {
 
   const handleAddCargo = (novaCarga) => {
     tState.nextId++;
-    setCargas([...(cargas || []), { 
+    setCargas([...(cargas || []), {
       id: Date.now(),
-      nome: novaCarga.name || `Carga ${(cargas || []).length + 1}`, 
-      comprimento: toM(novaCarga.l), 
-      largura: toM(novaCarga.w), 
-      altura: toM(novaCarga.h), 
+      nome: novaCarga.name || `Carga ${(cargas || []).length + 1}`,
+      comprimento: toM(novaCarga.l),
+      largura: toM(novaCarga.w),
+      altura: toM(novaCarga.h),
       quantidade: novaCarga.qty,
-      peso: '', 
-      cor: novaCarga.color 
+      peso: '',
+      cor: novaCarga.color
     }]);
   };
 
@@ -461,18 +456,19 @@ export default function MedidorCargas() {
     Object.keys(tState.posOv).forEach(k => { if (k.split('_')[0] == id) delete tState.posOv[k]; });
     if (selCid === id) {
       setSelCid(null);
-      tState.selPosKey = null; // NOVO: Limpa a referência
+      tState.selPosKey = null;
     }
   };
-  
+
   const handleSelectVeh = (id) => {
+    tState.selVeh = id;
     setSelVeh(id);
-    tState.posOv = {}; 
-    tState.selPosKey = null; // NOVO: Limpa a referência
+    tState.posOv = {};
+    tState.selPosKey = null;
     setSelCid(null);
-    resetCam();
+    resetCam(id);
   };
-  
+
   const applyPos = (cid) => {
     const v = veiculosBD.find(x => x.id === tState.selVeh);
     if (!v) return;
@@ -481,13 +477,13 @@ export default function MedidorCargas() {
     const pz = parseFloat(panelRefs.current[cid]?.pz?.value) || 0;
     const mesh = getSelMesh(cid);
     if (!mesh) return;
-    
+
     const gc = getGC(v.type);
     const hw = v.L / 2, hd = v.W / 2;
     const chl = mesh.geometry.parameters.width / 2;
     const chv = mesh.geometry.parameters.height / 2;
     const chd = mesh.geometry.parameters.depth / 2;
-    
+
     const newX = Math.max(-hw + chl, Math.min(hw - chl, px));
     const newY = Math.max(gc + chv, Math.min(gc + v.H - chv, py));
     const newZ = Math.max(-hd + chd, Math.min(hd - chd, pz));
@@ -499,26 +495,21 @@ export default function MedidorCargas() {
     if (key) tState.posOv[key] = { x: mesh.position.x, y: mesh.position.y, z: mesh.position.z };
     updateSelBar(mesh);
     syncPanel(mesh);
-    checkAllCollisions(); 
+    checkAllCollisions();
   };
 
   const alternarAndar = (cid) => {
     const v = veiculosBD.find(x => x.id === tState.selVeh);
     if (!v || v.type !== 'ddeck') return;
-    
+
     const mesh = getSelMesh(cid);
     if (!mesh) return;
 
     const gc = getGC(v.type);
-    const secondFloorY = gc + (v.H * 0.475) + 0.08; 
+    const secondFloorY = gc + (v.H * 0.475) + 0.08;
     const chv = mesh.geometry.parameters.height / 2;
 
-    let newY;
-    if (mesh.position.y >= secondFloorY) {
-      newY = gc + chv;
-    } else {
-      newY = secondFloorY + chv;
-    }
+    const newY = mesh.position.y >= secondFloorY ? gc + chv : secondFloorY + chv;
 
     mesh.position.y = newY;
     syncEdges(mesh);
@@ -529,7 +520,7 @@ export default function MedidorCargas() {
     syncPanel(mesh);
     checkAllCollisions();
   };
-  
+
   const nudge = (cid, axis, delta) => {
     const el = panelRefs.current[cid]?.[`p${axis}`];
     if (el) {
@@ -537,7 +528,7 @@ export default function MedidorCargas() {
       applyPos(cid);
     }
   };
-  
+
   const resetPos = (cid) => {
     Object.keys(tState.posOv).forEach(k => { if (k.split('_')[0] == cid) delete tState.posOv[k]; });
     buildScene();
@@ -547,7 +538,8 @@ export default function MedidorCargas() {
     const mesh = getSelMesh(cid);
     if (!mesh) return;
     tState.panX = mesh.position.x;
-    tState.panY = mesh.position.y; updateCam();
+    tState.panY = mesh.position.y;
+    updateCam();
   };
 
   if (carregando) {
@@ -565,45 +557,49 @@ export default function MedidorCargas() {
   if (!veiculosBD || veiculosBD.length === 0) return <div style={{ color: 'var(--text)', padding: 20 }}>Nenhum veículo configurado no sistema.</div>;
 
   const actVeh = veiculosBD.find(x => x.id === selVeh);
-  
+
   const vVol = totalVol();
   const vBv = actVeh ? (actVeh.vol || (actVeh.L * actVeh.W * actVeh.H)) : 0;
   const vPct = vBv ? Math.round(vVol / vBv * 100) : 0;
-  
+
   const vArea = totalArea();
   const vBa = actVeh ? (actVeh.L * actVeh.W) : 0;
   const areaMax = actVeh?.type === 'ddeck' ? vBa * 2 : vBa;
   const aPct = areaMax ? Math.round(vArea / areaMax * 100) : 0;
-  
+
   const maxOcupacao = Math.max(vPct, aPct);
 
   let fCls = '', fChip = 'Aguardando', fChipCls = 'chip-idle', fSv = '—', fBg = 'var(--muted)';
-  
-  // 🟢 NOVA LÓGICA PARA VERIFICAR OS LIMITES EXCEDIDOS
+
   let avisoCapacidade = null;
   if (actVeh) {
-    if (vPct > 100 && aPct > 100) {
-      avisoCapacidade = "Capacidade de Volume e Piso Excedidas!";
+    const excedeTetoRegulamentar = actVeh.openBed && (cargas || []).some(c => parseFloat(c.altura || 0) > actVeh.H);
+    const excedeDimensao = (cargas || []).some(c => parseFloat(c.comprimento || 0) > actVeh.L || parseFloat(c.largura || 0) > actVeh.W);
+
+    if (excedeTetoRegulamentar) {
+      avisoCapacidade = 'Conjunto (veículo + carga) > 4,40m: Exige Licença Especial (AET)!';
+    } else if (excedeDimensao) {
+      avisoCapacidade = 'Dimensão da carga excede a plataforma útil!';
+    } else if (vPct > 100 && aPct > 100) {
+      avisoCapacidade = 'Capacidade de Volume e Piso Excedidas!';
     } else if (vPct > 100) {
-      avisoCapacidade = "Capacidade de Volume Excedida!";
+      avisoCapacidade = 'Capacidade de Volume Excedida!';
     } else if (aPct > 100) {
-      avisoCapacidade = "Capacidade de Piso Excedida!";
+      avisoCapacidade = 'Capacidade de Piso Excedida!';
     }
 
-    if (!cargas || cargas.length === 0) { 
-      fChip = 'Sem cargas'; fBg = 'var(--muted)'; 
-    }
-    else if (vPct > 100) { 
-      fCls = 'sv-over'; fChip = 'Excede capacidade'; fChipCls = 'chip-over'; fSv = 'Excede Vol!'; fBg = 'var(--red)'; 
-    }
-    else if (aPct > 100) { 
-      fCls = 'sv-over'; fChip = 'Falta Piso (Chão)'; fChipCls = 'chip-over'; fSv = 'Excede Área!'; fBg = 'var(--orange)'; 
-    }
-    else if (maxOcupacao > 85) { 
-      fCls = 'sv-tight'; fChip = 'Espaço apertado'; fChipCls = 'chip-tight'; fSv = 'Ajustado'; fBg = 'var(--yellow)'; 
-    }
-    else { 
-      fCls = 'sv-ok'; fChip = 'Cabe perfeitamente'; fChipCls = 'chip-ok'; fSv = '✓ OK'; fBg = 'var(--green)'; 
+    if (!cargas || cargas.length === 0) {
+      fChip = 'Sem cargas'; fBg = 'var(--muted)';
+    } else if (excedeTetoRegulamentar) {
+      fCls = 'sv-over'; fChip = 'Exige Licença Especial'; fChipCls = 'chip-over'; fSv = 'Teto > 4,4m'; fBg = 'var(--red)';
+    } else if (excedeDimensao || vPct > 100) {
+      fCls = 'sv-over'; fChip = 'Excede capacidade'; fChipCls = 'chip-over'; fSv = 'Excede Vol!'; fBg = 'var(--red)';
+    } else if (aPct > 100) {
+      fCls = 'sv-over'; fChip = 'Falta Piso (Chão)'; fChipCls = 'chip-over'; fSv = 'Excede Área!'; fBg = 'var(--orange)';
+    } else if (maxOcupacao > 85) {
+      fCls = 'sv-tight'; fChip = 'Espaço apertado'; fChipCls = 'chip-tight'; fSv = 'Ajustado'; fBg = 'var(--yellow)';
+    } else {
+      fCls = 'sv-ok'; fChip = 'Cabe perfeitamente'; fChipCls = 'chip-ok'; fSv = '✓ OK'; fBg = 'var(--green)';
     }
   }
 
@@ -618,7 +614,6 @@ export default function MedidorCargas() {
     vVol, vBv, vArea, areaMax, maxOcupacao, actVeh, fCls, fSv, fBg, vPct, aPct
   };
 
-  // 🟢 Encontra qual é a carga atualmente selecionada
   const selectedCargo = cargas?.find(c => c.id === selCid);
 
   return (
@@ -636,14 +631,19 @@ export default function MedidorCargas() {
       </header>
 
       <div className="layout">
-        
         <SidebarCargas {...sidebarProps} />
 
         <div className="main-view">
           <div className="topbar">
             <div>
               <div className="veh-lbl">{actVeh ? actVeh.name : 'Selecione um veículo →'}</div>
-              <div className="veh-sub">{actVeh ? `Baú: ${actVeh.L}m × ${actVeh.W}m × ${actVeh.H}m  |  Vol: ${actVeh.vol ? actVeh.vol.toFixed(1) + ' m³' : '2 compartimentos'}` : 'Escolha na lista à esquerda'}</div>
+              <div className="veh-sub">
+                {actVeh
+                  ? (actVeh.openBed
+                      ? `Área útil: ${actVeh.L}m × ${actVeh.W}m × ${actVeh.H}m (Alt. útil s/ AET)  |  Plataforma: ${actVeh.platformH.toFixed(2)}m do solo  |  ${actVeh.specs}`
+                      : `Baú: ${actVeh.L}m × ${actVeh.W}m × ${actVeh.H}m  |  Vol: ${actVeh.vol ? actVeh.vol.toFixed(1) + ' m³' : '2 compartimentos'}`)
+                  : 'Escolha na lista à esquerda'}
+              </div>
             </div>
             <div className={`chip ${fChipCls}`}>{fChip}</div>
           </div>
@@ -653,7 +653,6 @@ export default function MedidorCargas() {
               onMouseDown={onMD} onMouseMove={onMM} onMouseUp={onMU} onMouseLeave={onMU} onWheel={onWheel}
               onContextMenu={e => e.preventDefault()} />
 
-            {/* 🟢 PAINEL DE POSIÇÃO MANUAL */}
             {selectedCargo && (
               <div style={{
                 position: 'absolute', bottom: '20px', left: '20px',
@@ -684,7 +683,7 @@ export default function MedidorCargas() {
                 <div className="pp-btns" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '10px' }}>
                   <div className="pp-btn ok" onClick={() => applyPos(selectedCargo.id)} style={{ padding: '8px', border: '1px solid var(--green)', background: '#f0fdf4', color: 'var(--green)', cursor: 'pointer', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', textAlign: 'center' }}>✓ Aplicar</div>
                   <div className="pp-btn" onClick={() => resetPos(selectedCargo.id)} style={{ padding: '8px', border: '1px solid var(--border2)', background: '#ffffff', color: 'var(--muted2)', cursor: 'pointer', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', textAlign: 'center' }}>↺ Resetar</div>
-                  
+
                   {actVeh && actVeh.type === 'ddeck' && (
                     <div className="pp-btn" style={{ gridColumn: 'span 2', borderColor: 'var(--accent)', color: 'var(--accent)', background: 'var(--acD)', padding: '8px', border: '1px solid var(--accent)', cursor: 'pointer', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', textAlign: 'center' }} onClick={() => alternarAndar(selectedCargo.id)}>
                       ↕ Mudar Andar
@@ -694,7 +693,6 @@ export default function MedidorCargas() {
               </div>
             )}
 
-            {/* 🔴 BANNER DE AVISO DE SOBREPOSIÇÃO 🔴 */}
             {hasOverlap && (
               <div style={{
                 position: 'absolute', top: '20px', left: '50%', transform: 'translateX(-50%)',
@@ -708,7 +706,6 @@ export default function MedidorCargas() {
               </div>
             )}
 
-            {/* 🔴 BANNER DE AVISO DE CAPACIDADE EXCEDIDA */}
             {avisoCapacidade && (
               <div style={{
                 position: 'absolute', top: '20px', right: '20px',
@@ -742,7 +739,7 @@ export default function MedidorCargas() {
                 </div>
 
                 <div className="cambtns">
-                  <div className="cbtn" onClick={resetCam} title="Reset">⟳</div>
+                  <div className="cbtn" onClick={() => resetCam()} title="Reset">⟳</div>
                   <div className="cbtn" onClick={() => setView('top')} title="Topo">⊤</div>
                   <div className="cbtn" onClick={() => setView('front')} title="Frontal">▣</div>
                   <div className="cbtn" onClick={() => setView('side')} title="Lateral">◧</div>
@@ -761,16 +758,15 @@ export default function MedidorCargas() {
           </div>
 
           <StatsBar {...statsProps} />
-          
         </div>
       </div>
-      
+
       {showRelatorio && (
-        <ModalRelatorio 
-          veiculo={actVeh} 
-          cargas={cargas} 
-          ocupacao={Math.min(200, maxOcupacao)} 
-          onClose={() => setShowRelatorio(false)} 
+        <ModalRelatorio
+          veiculo={actVeh}
+          cargas={cargas}
+          ocupacao={Math.min(200, maxOcupacao)}
+          onClose={() => setShowRelatorio(false)}
         />
       )}
     </div>
