@@ -9,7 +9,7 @@ export default function StatsBar({ vVol, vBv, vArea, areaMax, maxOcupacao, actVe
         <div className="sv" style={{ fontSize: '1.1rem' }}>{vVol.toFixed(1)}m³ / {vArea.toFixed(1)}m²</div>
       </div>
       <div className="stat">
-        <div className="sl">Baú (Vol / Área)</div>
+        <div className="sl">{actVeh?.openBed ? 'Plataforma (Vol / Área)' : 'Baú (Vol / Área)'}</div>
         <div className="sv" style={{ fontSize: '1.1rem' }}>
           {actVeh.vol ? actVeh.vol.toFixed(1) : vBv.toFixed(1)}m³ / {areaMax.toFixed(1)}m²
         </div>
